@@ -12,6 +12,7 @@ const {
   validateReviewedFields,
 } = require('./identityVerification');
 const { sendImageToProcessor } = require('./identityProcessor');
+const { createAnalyticsRouter } = require('./analytics');
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
@@ -1395,6 +1396,8 @@ app.get('/api/notifications', async (req, res) => {
     res.status(500).json({ error: 'Unable to load notifications.' });
   }
 });
+
+app.use('/api/admin/analytics', createAnalyticsRouter(requireUser, () => supabaseAdmin || supabase));
 
 try {
   requireConfiguration();

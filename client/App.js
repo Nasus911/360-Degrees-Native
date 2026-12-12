@@ -22,6 +22,7 @@ import { CameraView, useCameraPermissions } from 'expo-camera';
 import { supabase } from './lib/supabase';
 import { requestApi, requestPublicApi } from './lib/api';
 import IdentityVerification from './IdentityVerification';
+import Analytics from './Analytics';
 import QRCode from 'react-native-qrcode-svg';
 import Svg, { Circle, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { styles as groupStyles } from './styles';
@@ -814,7 +815,10 @@ function AppContent() {
             scrollEnabled={!faceCaptureActive}
           >
             {!faceCaptureActive && notificationActionError ? <Text accessibilityRole="alert" style={styles.formError}>{notificationActionError}</Text> : null}
-            {page === 'overview' && <AdminOverview summary={reportSummary} reportError={reportError} onNavigate={navigate} branches={branches} selectedBranchId={activeBranchId} onSelectBranch={setActiveBranchId} isHeadAdmin={isHeadAdmin} />}
+            {page === 'overview' && <>
+              <AdminOverview summary={reportSummary} reportError={reportError} onNavigate={navigate} branches={branches} selectedBranchId={activeBranchId} onSelectBranch={setActiveBranchId} isHeadAdmin={isHeadAdmin} />
+              {isHeadAdmin && <Analytics branches={branches} selectedBranchId={activeBranchId} onSelectBranch={setActiveBranchId} />}
+            </>}
             {page === 'branches' && <Branches branches={branches} selectedBranchId={activeBranchId} onSelectBranch={setActiveBranchId} onCreateBranch={createBranch} onToggleBranch={toggleBranch} />}
             {page === 'inventory' && <Inventory branchId={activeBranchId || user.branchId} isHeadAdmin={isHeadAdmin} notifications={isHeadAdmin ? notifications : []} onDismissNotification={dismissNotification} branches={branches} />}
             {page === 'products' && <AdminProducts products={catalogProducts} branches={branches} defaultBranchId={user.branchId || activeBranchId} isHeadAdmin={isHeadAdmin} onCreateProduct={createProduct} onDeleteProduct={deleteProduct} />}
