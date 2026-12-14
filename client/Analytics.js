@@ -9,8 +9,13 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import Svg, { Rect, Text as SvgText } from 'react-native-svg';
 import { requestApi } from './lib/api';
+import {
+  BestSellersChart,
+  LowStockChart,
+  OrdersByHourChart,
+  SalesTrendChart,
+} from './AnalyticsCharts';
 
 const money = (value) => `₱${Number(value || 0).toLocaleString('en-PH', { maximumFractionDigits: 2 })}`;
 const dateFormatter = new Intl.DateTimeFormat('en-CA', {
@@ -48,6 +53,7 @@ function getRange(filter, startDate, endDate) {
     const month = today.slice(0, 7);
     return { ...monthRange(month), endDate: today };
   }
+  if (filter === 'last45') return { startDate: addDays(today, -44), endDate: today };
   return { startDate, endDate };
 }
 
@@ -135,7 +141,7 @@ function reportCsv(report, range, compareReports, monthA, monthB) {
 
 function Analytics({ branches, selectedBranchId, onSelectBranch }) {
   const today = todayInManila();
-  const [filter, setFilter] = useState('month');
+  const [filter, setFilter] = useState('last45');
   const [customStart, setCustomStart] = useState(today);
   const [customEnd, setCustomEnd] = useState(today);
   const [compareEnabled, setCompareEnabled] = useState(false);
@@ -146,6 +152,7 @@ function Analytics({ branches, selectedBranchId, onSelectBranch }) {
   const [compareReports, setCompareReports] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [compareError, setCompareError] = useState('');
   const [exportError, setExportError] = useState('');
   const [retryCount, setRetryCount] = useState(0);
   const range = useMemo(() => getRange(filter, customStart, customEnd), [filter, customStart, customEnd]);
@@ -170,27 +177,33 @@ function Analytics({ branches, selectedBranchId, onSelectBranch }) {
 
     setLoading(true);
     setError('');
+    setCompareError('');
     setExportError('');
     setReport(null);
+    setPrevious(null);
+    setCompareReports(null);
+    const handleRequest = (url, onSuccess, onError) => requestApi(url)
+      .then((data) => {
+        if (active) onSuccess(data);
+      })
+      .catch((requestError) => {
+        if (active) onError(requestError.message || 'Unable to load analytics.');
+      });
     const requests = [
-      requestApi(reportUrl(range, selectedBranchId)),
-      requestApi(reportUrl(prior, selectedBranchId)),
+      handleRequest(reportUrl(range, selectedBranchId), setReport, setError),
+      handleRequest(reportUrl(prior, selectedBranchId), setPrevious, setError),
     ];
     if (compareEnabled) {
-      requests.push(
+      requests.push(Promise.all([
         requestApi(reportUrl(validMonthA, selectedBranchId)),
         requestApi(reportUrl(validMonthB, selectedBranchId)),
-      );
+      ]).then(([monthReportA, monthReportB]) => {
+        if (active) setCompareReports({ a: monthReportA, b: monthReportB });
+      }).catch((requestError) => {
+        if (active) setCompareError(requestError.message || 'Unable to load the month comparison.');
+      }));
     }
-    Promise.all(requests).then(([currentReport, previousReport, monthReportA, monthReportB]) => {
-      if (!active) return;
-      setReport(currentReport);
-      setPrevious(previousReport);
-      setCompareReports(compareEnabled ? { a: monthReportA, b: monthReportB } : null);
-    }).catch((requestError) => {
-      if (!active) return;
-      setError(requestError.message || 'Unable to load analytics.');
-    }).finally(() => {
+    Promise.all(requests).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; };
@@ -231,7 +244,7 @@ function Analytics({ branches, selectedBranchId, onSelectBranch }) {
     <View style={screenStyles.card}>
       <Text style={screenStyles.cardTitle}>Date range</Text>
       <View style={screenStyles.options}>
-        {[['today', 'Today'], ['week', 'This week'], ['month', 'This month'], ['custom', 'Custom range']].map(([value, label]) => (
+        {[['today', 'Today'], ['week', 'This week'], ['month', 'This month'], ['last45', 'Last 45 days'], ['custom', 'Custom range']].map(([value, label]) => (
           <Pressable key={value} onPress={() => setFilter(value)} style={[screenStyles.option, filter === value && screenStyles.optionSelected]}>
             <Text style={[screenStyles.optionText, filter === value && screenStyles.optionTextSelected]}>{label}</Text>
           </Pressable>
@@ -272,6 +285,7 @@ function Analytics({ branches, selectedBranchId, onSelectBranch }) {
       <Text style={screenStyles.errorText}>{error}</Text>
       <Pressable onPress={() => setRetryCount((count) => count + 1)} style={screenStyles.retryButton}><Text style={screenStyles.retryText}>Try again</Text></Pressable>
     </View> : null}
+    {compareEnabled && compareError ? <View accessibilityRole="alert" style={screenStyles.errorBox}><Text style={screenStyles.errorText}>{compareError}</Text></View> : null}
     {exportError ? <Text accessibilityRole="alert" style={screenStyles.errorText}>{exportError}</Text> : null}
     {loading && <View style={screenStyles.loading}><ActivityIndicator color="#b4501f" /><Text style={screenStyles.muted}>Loading analytics…</Text></View>}
 
@@ -283,26 +297,17 @@ function Analytics({ branches, selectedBranchId, onSelectBranch }) {
         <MetricCard title="Peak hour" value={report.peakHour?.label || '—'} note={report.peakHour ? `${report.peakHour.orders} orders` : 'No orders in this period'} />
       </View>
       {!report.hasData && <View style={screenStyles.empty}><Text style={screenStyles.emptyText}>No sales data for this period.</Text></View>}
-      <View style={screenStyles.card}>
-        <Text style={screenStyles.cardTitle}>Orders by hour</Text>
-        <Text style={screenStyles.muted}>Order count by hour in Philippine time</Text>
-        <HourlyChart data={report.ordersByHour} />
-      </View>
-      <View style={screenStyles.card}>
-        <Text style={screenStyles.cardTitle}>Best sellers</Text>
-        {report.bestSellers.length ? report.bestSellers.map((item, index) => <View key={item.name} style={screenStyles.listRow}>
-          <Text style={screenStyles.rank}>{index + 1}</Text><Text style={screenStyles.itemName}>{item.name}</Text><Text style={screenStyles.itemValue}>{item.units} units</Text>
-        </View>) : <Text style={screenStyles.muted}>No items sold in this period.</Text>}
-      </View>
-      <View style={screenStyles.card}>
-        <Text style={screenStyles.cardTitle}>Low stock</Text>
-        {report.lowStock.length ? report.lowStock.map((item) => <View key={item.id} style={screenStyles.listRow}>
-          <View style={[screenStyles.stockDot, item.severity === 'critical' ? screenStyles.criticalDot : screenStyles.lowDot]} />
-          <Text style={screenStyles.itemName}>{item.name}{item.branchId ? ` · ${branches.find((branch) => branch.id === item.branchId)?.name || 'Branch'}` : ''}</Text>
-          <Text style={[screenStyles.itemValue, item.severity === 'critical' ? screenStyles.criticalText : screenStyles.lowText]}>{item.quantity} {item.unit || 'units'} / {item.reorderLevel}</Text>
-        </View>) : <Text style={screenStyles.muted}>No items are at or below their reorder level.</Text>}
-        {report.lowStock.length > 0 && <Text style={screenStyles.legend}>Red: critical · Amber: low</Text>}
-      </View>
+      <SalesTrendChart
+        data={report.dailySales}
+        subtitle={`Daily sales · ${range.startDate}–${range.endDate} · Philippine pesos (₱)`}
+        emptyText="No sales recorded in this period."
+      />
+      <OrdersByHourChart data={report.ordersByHour} subtitle={`Selected period · ${range.startDate}–${range.endDate} · 6 AM–7 PM`} />
+      <BestSellersChart items={report.bestSellers} subtitle="Top 5 items · units sold in selected period" />
+      <LowStockChart items={report.lowStock.map((item) => ({
+        ...item,
+        name: item.branchId ? `${item.name} · ${branches.find((branch) => branch.id === item.branchId)?.name || 'Branch'}` : item.name,
+      }))} />
       {compareEnabled && compareReports && <MonthComparison monthA={monthA} monthB={monthB} reportA={compareReports.a} reportB={compareReports.b} />}
     </>}
   </View>;
@@ -313,22 +318,6 @@ function MetricCard({ title, value, note }) {
     <Text style={screenStyles.metricLabel}>{title}</Text>
     <Text style={screenStyles.metricValue}>{value}</Text>
     <Text style={screenStyles.metricNote}>{note}</Text>
-  </View>;
-}
-
-function HourlyChart({ data }) {
-  const maximum = Math.max(1, ...data.map((item) => item.orders));
-  return <View style={screenStyles.chart}>
-    <Svg width="100%" height={190} viewBox="0 0 720 190" preserveAspectRatio="none">
-      {data.map((item) => {
-        const x = 10 + item.hour * 29;
-        const height = item.orders / maximum * 128;
-        return <React.Fragment key={item.hour}>
-          <Rect x={x} y={148 - height} width={19} height={height} rx={4} fill="#d2693a" />
-          {item.hour % 3 === 0 && <SvgText x={x + 9} y={170} textAnchor="middle" fill="#6f6259" fontSize="10">{String(item.hour).padStart(2, '0')}</SvgText>}
-        </React.Fragment>;
-      })}
-    </Svg>
   </View>;
 }
 
@@ -346,21 +335,10 @@ function MonthComparison({ monthA, monthB, reportA, reportB }) {
     ['Peak hour orders', 'peakHour.orders'],
   ];
   const valueAt = (report, path) => path.split('.').reduce((value, part) => value?.[part], report) || 0;
-  const weekSales = (report) => {
-    const weeks = Array(5).fill(0);
-    for (const day of report.dailySales) {
-      const dayNumber = Number(day.date.slice(-2));
-      weeks[Math.min(4, Math.floor((dayNumber - 1) / 7))] += day.sales;
-    }
-    return weeks;
-  };
-  const weeksA = weekSales(reportA);
-  const weeksB = weekSales(reportB);
   const sellerUnitsA = new Map(reportA.bestSellers.map((item) => [item.name, item.units]));
   const sellerUnitsB = new Map(reportB.bestSellers.map((item) => [item.name, item.units]));
   const sellerDifferences = [...new Set([...sellerUnitsA.keys(), ...sellerUnitsB.keys()])]
     .map((name) => ({ name, ...change(sellerUnitsA.get(name) || 0, sellerUnitsB.get(name) || 0) }));
-  const maxSales = Math.max(1, ...weeksA, ...weeksB);
   return <View style={screenStyles.card}>
     <Text style={screenStyles.cardTitle}>Month comparison</Text>
     <View style={screenStyles.comparisonColumns}>
@@ -394,23 +372,6 @@ function MonthComparison({ monthA, monthB, reportA, reportB }) {
         </Text>
       </View>)}
     </>}
-    <Text style={screenStyles.cardTitle}>Weekly sales</Text>
-    <Text style={screenStyles.muted}>Grouped daily sales for both selected months</Text>
-    <View style={screenStyles.chart}>
-      <Svg width="100%" height={190} viewBox="0 0 720 190" preserveAspectRatio="none">
-        {Array.from({ length: 5 }, (_, week) => {
-          const x = 45 + week * 132;
-          const heightA = weeksA[week] / maxSales * 126;
-          const heightB = weeksB[week] / maxSales * 126;
-          return <React.Fragment key={week}>
-            <Rect x={x} y={148 - heightA} width={42} height={heightA} rx={4} fill="#d2693a" />
-            <Rect x={x + 48} y={148 - heightB} width={42} height={heightB} rx={4} fill="#5f7350" />
-            <SvgText x={x + 45} y={170} textAnchor="middle" fill="#6f6259" fontSize="11">{`Week ${week + 1}`}</SvgText>
-          </React.Fragment>;
-        })}
-      </Svg>
-      <View style={screenStyles.chartLegend}><Text style={screenStyles.legend}>■ {monthA}</Text><Text style={screenStyles.legend}>■ {monthB}</Text></View>
-    </View>
   </View>;
 }
 
@@ -444,19 +405,9 @@ const screenStyles = StyleSheet.create({
   metricLabel: { color: '#82766e', fontSize: 11, fontWeight: '600' },
   metricValue: { color: '#2a1c16', fontFamily: Platform.select({ ios: 'Georgia', android: 'serif', default: 'Georgia, serif' }), fontSize: 25, marginTop: 12 },
   metricNote: { color: '#5f7350', fontSize: 11, marginTop: 7 },
-  chart: { marginTop: 8, width: '100%', overflow: 'hidden' },
   empty: { backgroundColor: '#fff8f1', borderColor: '#f1d5bc', borderWidth: 1, borderRadius: 14, padding: 14, marginBottom: 14 },
   emptyText: { color: '#8e552b', fontSize: 13, fontWeight: '600' },
-  listRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#f1e9df' },
-  rank: { color: '#b4501f', width: 22, fontSize: 13, fontWeight: '700' },
   itemName: { flex: 1, color: '#2a1c16', fontSize: 13 },
-  itemValue: { color: '#3b2a22', fontSize: 12, fontWeight: '600' },
-  stockDot: { width: 9, height: 9, borderRadius: 5 },
-  criticalDot: { backgroundColor: '#b8402f' },
-  lowDot: { backgroundColor: '#d69a36' },
-  criticalText: { color: '#b8402f' },
-  lowText: { color: '#a46b1d' },
-  legend: { color: '#82766e', fontSize: 11, marginTop: 10 },
   errorBox: { borderRadius: 14, padding: 14, marginBottom: 14, backgroundColor: '#fff4f2', borderWidth: 1, borderColor: '#e6b3a8' },
   errorText: { color: '#b8402f', fontSize: 12 },
   retryButton: { alignSelf: 'flex-start', marginTop: 9, paddingVertical: 8, paddingHorizontal: 12, borderRadius: 999, backgroundColor: '#b8402f' },
@@ -472,7 +423,6 @@ const screenStyles = StyleSheet.create({
   deltaValue: { fontSize: 12, fontWeight: '700', textAlign: 'right' },
   increase: { color: '#4d7041' },
   decrease: { color: '#b8402f' },
-  chartLegend: { flexDirection: 'row', gap: 16 },
 });
 
 export default Analytics;
